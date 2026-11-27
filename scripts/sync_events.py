@@ -82,6 +82,8 @@ class SyncError(Exception):
 def find_internal_text(value):
     """公開欄の文字列に含まれる内部情報の種類を返す。"""
     text = str(value or "").strip()
+    # 正式イベント名は Instagram の制作記録ではない。その他の検査は維持する。
+    text = text.replace("ジャパニーズ・ウイスキー・ストーリーズ福岡2027", "JWS福岡2027")
     if not text or text in PLACEHOLDERS:
         return []
     found = []
