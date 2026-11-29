@@ -239,8 +239,17 @@ def build_events(csv_text, existing):
                 int(match.group(3) or 1)
             ).isoformat()
         except (AttributeError, ValueError):
-            problems.append(f"{where}: 開催日「{raw_date}」を読み取れません。")
-            continue
+            # 発売日未確定の商品は確認日を並び替え専用の日付にする。
+            # 公開ラベルは元の未確定表記を維持する。
+            if not match and re.search(r"(?:発売日|発送日|販売開始日).*(?:未確認|未公表|未確定)", raw_date):
+                try:
+                    event_date = date.fromisoformat(cell(row, "確認日").replace("/", "-")).isoformat()
+                except ValueError:
+                    problems.append(f"{where}: 確認日が不正です。")
+                    continue
+            else:
+                problems.append(f"{where}: 開催日「{raw_date}」を読み取れません。")
+                continue
 
         if not is_https_url(url):
             problems.append(f"{where}: 公式URLがhttpsのURLではありません。")
