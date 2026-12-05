@@ -37,6 +37,8 @@ const prefecturesIn=value=>{const v=String(value||'');return prefectures.filter(
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const tokyoToday=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const toISO=(y,m,d)=>`${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+// date may be a sorting key (confirmation date or month start), not an actual event day.
+const hasExactDay=e=>/^20\d{2}(?:\/\d{1,2}\/\d{1,2}|年\d{1,2}月\d{1,2}日|-\d{2}-\d{2})(?!\d)/.test(String(e.dateLabel||e.date||''));
 function period(e){
   const start=String(e.date||'').slice(0,10);
   const label=String(e.dateLabel||'');
@@ -59,6 +61,7 @@ function period(e){
 }
 function status(e,today){
   const p=period(e),raw=String(e.status||'').toLowerCase(),notes=String(e.description||'').toLowerCase();
+  if(!hasExactDay(e))return ['日付詳細は公式で確認',''];
   if(p.end<today)return ['イベント終了','ended'];
   if(raw.includes('sold out')||raw.includes('完売')||notes.startsWith('sold out')||notes.startsWith('完売'))return ['完売','sold'];
   if(raw.includes('申込締切')||notes.startsWith('申込締切'))return ['申込締切','deadline'];
@@ -72,7 +75,7 @@ function eventPriority(e){const p=period(e);return p.start;}
 function bottlePriority(e){const t=String(e.description||'')+' '+String(e.publicDescription||'');const m=t.match(/(?:応募締切|申込締切|抽選締切|予約締切)[^。]{0,24}?(20\d{2})[/-](\d{1,2})[/-](\d{1,2})/);return m?toISO(m[1],m[2],m[3]):period(e).start;}
 function render(){
  const today=tokyoToday(),q=$('q').value.toLowerCase(),r=$('region').value,c=$('category').value;
- const base=new Date(today+'T12:00:00+09:00'),iso=n=>{const d=new Date(base.getTime()+n*86400000);return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(d)},wd=base.getUTCDay(),sat=(6-wd+7)%7,days=periodFilter==='today'?[today]:periodFilter==='tomorrow'?[iso(1)]:periodFilter==='weekend'?[iso(sat),iso(sat+1)]:[];let filtered=all.filter(e=>(!areaFilter||areaMap[areaFilter].split(' ').some(x=>String(e.region).includes(x)))&&(!days.length||days.some(d=>period(e).start<=d&&period(e).end>=d))&&(!q||[e.title,e.venue,e.region].join(' ').toLowerCase().includes(q))&&(!r||prefecturesIn(e.region).includes(r))&&(!c||e.category===c)&&(!$('hideEnded').checked||period(e).end>=today));
+ const base=new Date(today+'T12:00:00+09:00'),iso=n=>{const d=new Date(base.getTime()+n*86400000);return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(d)},wd=base.getUTCDay(),sat=(6-wd+7)%7,days=periodFilter==='today'?[today]:periodFilter==='tomorrow'?[iso(1)]:periodFilter==='weekend'?[iso(sat),iso(sat+1)]:[];let filtered=all.filter(e=>(!areaFilter||areaMap[areaFilter].split(' ').some(x=>String(e.region).includes(x)))&&(!days.length||(hasExactDay(e)&&days.some(d=>period(e).start<=d&&period(e).end>=d)))&&(!q||[e.title,e.venue,e.region].join(' ').toLowerCase().includes(q))&&(!r||prefecturesIn(e.region).includes(r))&&(!c||e.category===c)&&(!$('hideEnded').checked||!hasExactDay(e)||period(e).end>=today));
  const sort=$('sort').value;const note=$('sortNote');note.textContent=sort==='popular'?'アクセス計測の準備中です。実測ランキングは計測開始後に表示します。':sort==='recommended'?'開催が近く、詳細情報が充実したイベントを優先表示しています。':'';filtered.sort((a,b)=>sort==='new'?(b.addedAt||b.date).localeCompare(a.addedAt||a.date):sort==='recommended'?(Number(!!b.imageUrl)+Number(!!b.description))-(Number(!!a.imageUrl)+Number(!!a.description))||a.date.localeCompare(b.date):a.date.localeCompare(b.date)||a.title.localeCompare(b.title,'ja'));
  const ids=['WEJ-2026-081','WEJ-2026-082','WEJ-2026-075'];const sessions=filtered.filter(e=>ids.includes(e.id));if(sessions.length){filtered=filtered.filter(e=>!ids.includes(e.id));filtered.push({...sessions[0],title:'SMWS JAPAN 11月東京テイスティング会（全3部）',sessions:sessions.sort((a,b)=>ids.indexOf(a.id)-ids.indexOf(b.id))});filtered.sort((a,b)=>a.date.localeCompare(b.date));}
  $('count').textContent=filtered.length+'件';
