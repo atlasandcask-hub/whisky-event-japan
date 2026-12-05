@@ -170,6 +170,34 @@ def cell(row, name):
     return (row.get(name) or "").strip()
 
 
+def parse_event_date(raw_date, confirmed_date):
+    """並び替え用の日付を返す。公開表示には元の dateLabel を使う。"""
+    match = re.match(r"(20\d{2})/(\d{1,2})(?:/(\d{1,2}))?(?![\d/])", raw_date)
+    if match:
+        return date(int(match[1]), int(match[2]), int(match[3] or 1)).isoformat()
+
+    # 和文の年月日、年月・上中下旬も受理する。日付不詳なら月初を整列キーにする。
+    match = re.match(r"(20\d{2})年(\d{1,2})月(?:(\d{1,2})日)?(?!(?:\d|日))", raw_date)
+    if match:
+        return date(int(match[1]), int(match[2]), int(match[3] or 1)).isoformat()
+
+    # 発売・発送日が不明、延期、過去発売、季節商品の掲載記録等。
+    # 確認日は並び替え専用で、実際の発売日や開催日を意味しない。
+    if (re.search(r"(?:発売日|発送日|販売開始日|開始日).*(?:未確認|未公表|未確定)", raw_date)
+            or re.fullmatch(r"未(?:公表|確定|確認)(?:[（(][^）)]*[）)])?", raw_date)
+            or re.fullmatch(r"過去発売[（(](?:具体日|発売日)(?:未確認|未公表|未確定)[）)]", raw_date)
+            or re.fullmatch(r"20\d{2}年歳暮初出[／/]20\d{2}歳暮掲載", raw_date)):
+        try:
+            confirmed = re.fullmatch(r"(20\d{2})[/-](\d{1,2})[/-](\d{1,2})", confirmed_date)
+            if not confirmed:
+                raise ValueError()
+            return date(*map(int, confirmed.groups())).isoformat()
+        except ValueError as error:
+            raise ValueError("確認日が不正です。") from error
+
+    raise ValueError(f"開催日「{raw_date}」を読み取れません。")
+
+
 def build_events(csv_text, existing):
     """シートCSVと既存の公開データから新しい公開データを作る。
 
@@ -231,25 +259,14 @@ def build_events(csv_text, existing):
             problems.append(f"{where}: イベント名がありません。")
             continue
 
-        match = re.match(r"(20\d{2})/(\d{1,2})(?:/(\d{1,2}))?(?![\d/])", raw_date)
         try:
-            event_date = date(
-                int(match.group(1)),
-                int(match.group(2)),
-                int(match.group(3) or 1)
-            ).isoformat()
-        except (AttributeError, ValueError):
-            # 発売日未確定の商品は確認日を並び替え専用の日付にする。
-            # 公開ラベルは元の未確定表記を維持する。
-            if not match and re.search(r"(?:発売日|発送日|販売開始日).*(?:未確認|未公表|未確定)", raw_date):
-                try:
-                    event_date = date.fromisoformat(cell(row, "確認日").replace("/", "-")).isoformat()
-                except ValueError:
-                    problems.append(f"{where}: 確認日が不正です。")
-                    continue
-            else:
-                problems.append(f"{where}: 開催日「{raw_date}」を読み取れません。")
-                continue
+            event_date = parse_event_date(raw_date, cell(row, "確認日"))
+        except ValueError as error:
+            detail = str(error)
+            if not detail.startswith(("開催日", "確認日")):
+                detail = f"開催日「{raw_date}」を読み取れません。"
+            problems.append(f"{where}: {detail}")
+            continue
 
         if not is_https_url(url):
             problems.append(f"{where}: 公式URLがhttpsのURLではありません。")
