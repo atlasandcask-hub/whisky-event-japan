@@ -33,6 +33,31 @@ class SafetyTests(unittest.TestCase):
         return sync.build_events(encode(self.rows if rows is None else rows),
                                  self.events if events is None else events)
 
+    def test_variable_date_labels_preserved(self):
+        labels = {
+            '2023年歳暮初出／2026歳暮掲載': '2026-12-05',
+            '過去発売（具体日未確認）': '2026-12-05',
+            '開始日未公表／2026/12/08締切': '2026-12-05',
+            '未公表（旧2026年12月下旬）': '2026-12-05',
+            '2026年12月上旬（詳細日未公表）': '2026-12-01',
+            '2026年12月（詳細日未公表）': '2026-12-01',
+            '2026年12月5日': '2026-12-05',
+        }
+        for label, expected in labels.items():
+            with self.subTest(label=label):
+                rows = [dict(r) for r in self.rows]
+                rows[0].update(開催日=label, 確認日='2026/12/05')
+                event = next(e for e in self.build(rows) if e['id'] == rows[0]['ID'])
+                self.assertEqual(event['date'], expected)
+                self.assertEqual(event['dateLabel'], label)
+
+    def test_invalid_dates_and_missing_confirmation_are_rejected(self):
+        for label in ('2026/12/32', '2026年12月32日', '2026年13月', '不明な文字列', ''):
+            with self.subTest(label=label), self.assertRaises(ValueError):
+                sync.parse_event_date(label, '2026/12/05')
+        with self.assertRaises(ValueError):
+            sync.parse_event_date('発売日未確認', '')
+
     def test_migration_preserves_100_ids_and_every_other_field(self):
         before = json.loads(BEFORE.read_text())
         self.assertEqual(len(before), 100)
