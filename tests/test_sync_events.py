@@ -140,8 +140,10 @@ class SafetyTests(unittest.TestCase):
             with self.assertRaises(sync.SyncError):
                 sync.build_events(encode(rows), self.events, held=[])
         missing_column = [{k: v for k, v in r.items() if k != '公開用説明'} for r in self.rows]
-        with self.assertRaises(sync.SyncError):
-            sync.build_events(encode(missing_column), self.events, held=[])
+        held = []
+        result = sync.build_events(encode(missing_column + [dict(missing_column[0], ID='WEJ-2026-999')]), self.events, held=held)
+        self.assertEqual(result, self.events)
+        self.assertEqual([entry[0] for entry in held], ['WEJ-2026-999'])
 
     def test_existing_blank_without_fallback_stops(self):
         rows = [dict(r) for r in self.rows]
