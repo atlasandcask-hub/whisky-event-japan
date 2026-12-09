@@ -2,7 +2,8 @@
 
 - スプレッドシートを正本とし、イベントはIDで照合する。
 - 既存の掲載イベントがシートで「掲載」になっていない場合は削除せず停止する。
-- 内部管理欄（備考など）は一切使用しない。公開欄に内部情報があれば停止する。
+- 内部管理欄（備考など）は公開しない。新規の不正な掲載行は保留し、正常な行だけを反映する。
+- 既存掲載行の不備・重複ID・構造異常は従来どおり同期全体を停止する。
 - いずれの失敗時も events.json は書き換えない。
 
 使い方:
@@ -198,16 +199,19 @@ def parse_event_date(raw_date, confirmed_date):
     raise ValueError(f"開催日「{raw_date}」を読み取れません。")
 
 
-def build_events(csv_text, existing):
+def build_events(csv_text, existing, *, held=None):
     """シートCSVと既存の公開データから新しい公開データを作る。
 
-    問題があれば SyncError を送出する（呼び出し側はファイルを書き換えない）。
+    held を渡した場合のみ、既存に存在しない有効IDの不正な掲載行を保留する。
+    既存掲載行・IDの不整合・構造異常の場合は SyncError を送出する。
     """
     reader = csv.DictReader(io.StringIO(csv_text.lstrip("\ufeff")), strict=True)
 
     if not reader.fieldnames or not REQUIRED.issubset(reader.fieldnames):
         missing = sorted(REQUIRED - set(reader.fieldnames or []))
         raise SyncError("シートの見出しが不正です。", [f"不足している列: {missing}"])
+    if held is not None and "公開用説明" not in reader.fieldnames:
+        raise SyncError("シートの見出しが不正です。", ["公開用説明列がありません。"])
 
     problems = validate_events(existing, check_internal=False)
     if problems:
@@ -229,6 +233,13 @@ def build_events(csv_text, existing):
     sheet_status = {}
     seen_ids = set()
 
+    def reject(event_id, issues):
+        if (held is not None and event_id not in existing_by_id
+                and re.fullmatch(r"WEJ-20\d{2}-\d{3,}", event_id)):
+            held.append((event_id, list(issues)))
+        else:
+            problems.extend(issues)
+
     for line, row in enumerate(reader, start=2):
         if None in row or any(value is None for value in row.values()):
             problems.append(f"シート{line}行目: 列数が見出しと一致しません。")
@@ -249,14 +260,14 @@ def build_events(csv_text, existing):
         raw_date = cell(row, "開催日")
         url = cell(row, "公式URL")
 
-        if not event_id:
-            problems.append(f"{where}: IDがありません。")
+        if not re.fullmatch(r"WEJ-20\d{2}-\d{3,}", event_id):
+            problems.append(f"{where}: IDが不正または空欄です。")
             continue
         if any(e["id"] == event_id for e in events):
             problems.append(f"{where}: 掲載行のIDが重複しています。")
             continue
         if not name:
-            problems.append(f"{where}: イベント名がありません。")
+            reject(event_id, [f"{where}: イベント名がありません。"])
             continue
 
         try:
@@ -265,11 +276,11 @@ def build_events(csv_text, existing):
             detail = str(error)
             if not detail.startswith(("開催日", "確認日")):
                 detail = f"開催日「{raw_date}」を読み取れません。"
-            problems.append(f"{where}: {detail}")
+            reject(event_id, [f"{where}: {detail}"])
             continue
 
         if not is_https_url(url):
-            problems.append(f"{where}: 公式URLがhttpsのURLではありません。")
+            reject(event_id, [f"{where}: 公式URLがhttpsのURLではありません。"])
             continue
 
         old = existing_by_id.get(event_id, {})
@@ -278,11 +289,12 @@ def build_events(csv_text, existing):
         # 正本として保持する。備考へのフォールバックや自動清掃は行わない。
         description = cell(row, "公開用説明")
         if description and description == cell(row, "備考"):
-            problems.append(f"{where}: 公開用説明が備考（内部メモ）と同一です。")
+            reject(event_id, [f"{where}: 公開用説明が備考（内部メモ）と同一です。"])
+            continue
         if not description:
             description = str(old.get("publicDescription") or "")
 
-        events.append({
+        candidate = {
             "id": event_id,
             "title": name,
             "date": event_date,
@@ -296,7 +308,12 @@ def build_events(csv_text, existing):
             "publicDescription": description,
             "ticketUrl": keep_https(cell(row, "チケットURL"), old.get("ticketUrl")),
             "url": url
-        })
+        }
+        row_problems = validate_events([candidate])
+        if row_problems:
+            reject(event_id, row_problems)
+            continue
+        events.append(candidate)
 
     # 既存の掲載イベントがシートで掲載になっていなければ、削除せず停止する。
     published_ids = {e["id"] for e in events}
@@ -387,13 +404,20 @@ def sync(dry_run=False, fetch=fetch_csv):
         existing = load_existing()
         if not dry_run and OUTPUT.exists():
             shutil.copy2(OUTPUT, BACKUP)
-        events = build_events(fetch(), existing)
+        held = []
+        events = build_events(fetch(), existing, held=held)
     except Exception as error:  # 失敗時は events.json に一切触れない
         report_error(error)
         return 1
 
     for line in describe_changes(existing, events):
         print(line)
+
+    if held:
+        prefix = "::warning::" if os.environ.get("GITHUB_ACTIONS") else "警告: "
+        print(f"{prefix}新規掲載行 {len(held)}件を保留しました。既存データと正常な行は維持します。")
+        for event_id, issues in held:
+            print(f"{prefix}保留 {event_id}: {' / '.join(issues)}")
 
     if dry_run:
         print(f"照合のみ実行しました（{len(events)}件）。events.json は変更していません。")
