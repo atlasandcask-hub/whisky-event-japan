@@ -113,6 +113,36 @@ class SafetyTests(unittest.TestCase):
         extra['公開用説明'] = '公式情報から確認した追加イベントの案内です。'
         self.assertEqual(len(self.build(self.rows + [extra])), 101)
 
+    def test_quarantine_only_invalid_new_rows_and_retry(self):
+        good = dict(self.rows[0], ID='WEJ-2026-901', 公開用説明='公開用の案内です。', 備考='')
+        blank = dict(good, ID='WEJ-2026-902', 公開用説明='')
+        leak = dict(good, ID='WEJ-2026-903', 公開用説明='新規発見 Canva')
+        bad_date = dict(good, ID='WEJ-2026-904', 開催日='2026/02/30')
+        bad_url = dict(good, ID='WEJ-2026-905', 公式URL='http://example.com')
+        same_note = dict(good, ID='WEJ-2026-906', 公開用説明='共有メモ', 備考='共有メモ')
+        rows = [dict(r, 備考='') for r in self.rows] + [good, blank, leak, bad_date, bad_url, same_note]
+        held = []
+        result = sync.build_events(encode(rows), self.events, held=held)
+        self.assertEqual({entry[0] for entry in held}, {r['ID'] for r in rows[-5:]})
+        self.assertEqual({e['id'] for e in result}, {e['id'] for e in self.events} | {good['ID']})
+        self.assertEqual(sync.validate_events(result), [])
+        blank['公開用説明'] = '公開可能な説明です。'
+        held = []
+        next_result = sync.build_events(encode(rows), result, held=held)
+        self.assertIn(blank['ID'], {e['id'] for e in next_result})
+        self.assertNotIn(blank['ID'], {entry[0] for entry in held})
+
+    def test_quarantine_cannot_bypass_existing_or_structural_checks(self):
+        bad = [dict(r) for r in self.rows]
+        bad[0]['公開用説明'] = '内部メモ'
+        newer = dict(self.rows[0], ID='WEJ-2026-999', 公開用説明='')
+        for rows in (bad, self.rows[1:], self.rows + [newer, newer], self.rows + [dict(newer, ID='')]):
+            with self.assertRaises(sync.SyncError):
+                sync.build_events(encode(rows), self.events, held=[])
+        missing_column = [{k: v for k, v in r.items() if k != '公開用説明'} for r in self.rows]
+        with self.assertRaises(sync.SyncError):
+            sync.build_events(encode(missing_column), self.events, held=[])
+
     def test_existing_blank_without_fallback_stops(self):
         rows = [dict(r) for r in self.rows]
         rows[0]['公開用説明'] = ''
