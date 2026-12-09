@@ -210,8 +210,6 @@ def build_events(csv_text, existing, *, held=None):
     if not reader.fieldnames or not REQUIRED.issubset(reader.fieldnames):
         missing = sorted(REQUIRED - set(reader.fieldnames or []))
         raise SyncError("シートの見出しが不正です。", [f"不足している列: {missing}"])
-    if held is not None and "公開用説明" not in reader.fieldnames:
-        raise SyncError("シートの見出しが不正です。", ["公開用説明列がありません。"])
 
     problems = validate_events(existing, check_internal=False)
     if problems:
