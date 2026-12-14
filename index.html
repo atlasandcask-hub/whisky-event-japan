@@ -43,13 +43,15 @@ const toISO=(y,m,d)=>`${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'
 // Categories describe the actual activity. A product name need not contain “販売”.
 const EVENT_CATEGORIES=new Set(['バー','百貨店','セミナー','その他','蒸溜所','蒸留所','フェス','酒販店','BAR/セミナー','試飲会','SMWS','イベント','BAR/ホテル','酒販店・試飲会','試飲・期間限定メニュー','セミナー・試飲会','試飲会・ディナー','百貨店/限定販売','ウイスキーフェア','百貨店・ウイスキー催事','展示・バー・試飲会','試飲・ペアリングディナー','限定販売・発売記念イベント','BAR/試飲会','蒸溜所試飲販売','蒸溜所見学','蒸溜所体験・限定宿泊／オリジナルボトル','セミナー・限定販売','セミナー・試飲','バー・期間限定メニュー']);
 // Legacy rows were recorded under the wrong category. These are individually reviewed.
+// Reviewed categories used by the expanded nationwide monitor.
+for(const category of ['ホテルバー・期間限定フェア','酒販店・期間限定有料試飲企画','ホテルバー・飲み比べ企画','試飲・ポップアップ','個人酒販店・店頭試飲','カルチャー教室・勉強会・試飲','バー・ホテル共同企画／ペアリング・新商品お披露目','試飲・ペアリング','蒸溜所・無料入場・先着予約'])EVENT_CATEGORIES.add(category);
 const KIND_OVERRIDES={'WEJ-2026-053':'events','WEJ-2026-060':'events','WEJ-2026-061':'events','WEJ-2026-066':'events','WEJ-2026-050':'bottles','WEJ-2026-073':'bottles','WEJ-2026-107':'bottles','WEJ-2026-126':'bottles'};
 function catalogKind(e){
   if(KIND_OVERRIDES[e.id])return KIND_OVERRIDES[e.id];
   const c=String(e.category||'').trim();
   if(EVENT_CATEGORIES.has(c))return 'events';
-  if(/シングルカスク|シングルバレル|限定樽|選定樽|ボトル|数量限定|限定販売|新発売|発売延期|販売条件変更|先行予約|抽選販売|抽選|福袋|限定セット|限定品|限定企画・セット|オリジナル商品|日本限定シングルモルト|限定ランダム販売|記念ボトル|海外限定|限定ウイスキー/.test(c))return 'bottles';
-  if(/セミナー|試飲会|テイスティング|フェス|見学|ツアー|体験|ディナー|催事|期間限定メニュー/.test(c))return 'events';
+  if(/シングルカスク|シングルバレル|限定樽|選定樽|ボトル|数量限定|限定販売|新発売|新商品|発売延期|販売条件変更|先行予約|抽選販売|抽選|福袋|限定セット|限定品|限定企画・セット|オリジナル商品|日本限定シングルモルト|ランダム販売|ウイスキーくじ|記念ボトル|海外限定|限定ウイスキー/.test(c))return 'bottles';
+  if(/セミナー|試飲|テイスティング|飲み比べ|フェス|見学|ツアー|体験|ディナー|ペアリング|催事|期間限定メニュー|期間限定フェア|勉強会|無料入場/.test(c))return 'events';
   return 'review';
 }
 // The normalized date is an ordering key, not evidence of an actual date.
