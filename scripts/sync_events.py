@@ -3,7 +3,8 @@
 - スプレッドシートを正本とし、イベントはIDで照合する。
 - 既存の掲載イベントがシートで「掲載」になっていない場合は削除せず停止する。
 - 内部管理欄（備考など）は公開しない。新規の不正な掲載行は保留し、正常な行だけを反映する。
-- 既存掲載行の不備・重複ID・構造異常は従来どおり同期全体を停止する。
+- 既存の安全な公開用説明に内部メモだけが追記され、他の公開項目が同じ場合は修正を保留し、直前の公開データを保持する。
+- その他の既存掲載行の不備・重複ID・構造異常は従来どおり同期全体を停止する。
 - いずれの失敗時も events.json は書き換えない。
 
 使い方:
@@ -34,6 +35,8 @@ CSV_URL = (
 OUTPUT = Path("events.json")
 BACKUP = Path("events.json.backup")
 MIN_EVENTS = 8
+# DBの蓄積に合わせて上限を拡張するが、無制限のダウンロードはしない。
+MAX_CSV_BYTES = 10_000_000
 
 REQUIRED = {
     "ID", "掲載判定", "イベント名", "開催日",
@@ -187,7 +190,9 @@ def parse_event_date(raw_date, confirmed_date):
     if (re.search(r"(?:発売日|発送日|販売開始日|開始日).*(?:未確認|未公表|未確定)", raw_date)
             or re.fullmatch(r"未(?:公表|確定|確認)(?:[（(][^）)]*[）)])?", raw_date)
             or re.fullmatch(r"過去発売[（(](?:具体日|発売日)(?:未確認|未公表|未確定)[）)]", raw_date)
-            or re.fullmatch(r"20\d{2}年歳暮初出[／/]20\d{2}歳暮掲載", raw_date)):
+            or re.fullmatch(r"20\d{2}年歳暮初出[／/]20\d{2}歳暮掲載", raw_date)
+            or re.fullmatch(r"提供開始・終了日未(?:公表|確認|確定)(?:[（(][^）)]*[）)])?", raw_date)
+            or re.fullmatch(r"定期開催[（(][^）)]*個別日程未(?:確認|公表|確定)[^）)]*[）)]", raw_date)):
         try:
             confirmed = re.fullmatch(r"(20\d{2})[/-](\d{1,2})[/-](\d{1,2})", confirmed_date)
             if not confirmed:
@@ -202,8 +207,8 @@ def parse_event_date(raw_date, confirmed_date):
 def build_events(csv_text, existing, *, held=None):
     """シートCSVと既存の公開データから新しい公開データを作る。
 
-    held を渡した場合のみ、既存に存在しない有効IDの不正な掲載行を保留する。
-    既存掲載行・IDの不整合・構造異常の場合は SyncError を送出する。
+    held を渡した場合のみ、新規の不正な掲載行と安全に判別できる追記汚染を保留する。
+    その他の既存掲載行・IDの不整合・構造異常の場合は SyncError を送出する。
     """
     reader = csv.DictReader(io.StringIO(csv_text.lstrip("\ufeff")), strict=True)
 
@@ -309,6 +314,20 @@ def build_events(csv_text, existing, *, held=None):
         }
         row_problems = validate_events([candidate])
         if row_problems:
+            # 公開済みの説明に内部メモが追記されただけの場合に限り、以前の
+            # 完全な公開レコードを保持する。汚染した新文面は一切採用しない。
+            # 日付・料金・URL等の変更や説明の置き換えは従来どおり停止する。
+            previous_description = str(old.get("publicDescription") or "").strip()
+            if (held is not None and old and previous_description
+                    and description.startswith(previous_description + "\n")
+                    and find_internal_text(description[len(previous_description):])
+                    and not validate_events([old])
+                    and not validate_events([dict(candidate, publicDescription=previous_description)])
+                    and all(candidate.get(k) == old.get(k) for k in candidate
+                            if k not in {"publicDescription", "addedAt"})):
+                events.append(old)
+                held.append((event_id, ["公開用説明の内部メモ追記を検出。直前の公開内容を保持しました。", *row_problems]))
+                continue
             reject(event_id, row_problems)
             continue
         events.append(candidate)
@@ -350,8 +369,8 @@ def fetch_csv():
         headers={"User-Agent": "WEJ-Event-Sync/1.0"}
     )
     with urllib.request.urlopen(request, timeout=30) as response:
-        raw = response.read(2_000_001)
-    if len(raw) > 2_000_000:
+        raw = response.read(MAX_CSV_BYTES + 1)
+    if len(raw) > MAX_CSV_BYTES:
         raise SyncError("CSVが大きすぎます。")
     return raw.decode("utf-8-sig")
 
@@ -413,7 +432,9 @@ def sync(dry_run=False, fetch=fetch_csv):
 
     if held:
         prefix = "::warning::" if os.environ.get("GITHUB_ACTIONS") else "警告: "
-        print(f"{prefix}新規掲載行 {len(held)}件を保留しました。既存データと正常な行は維持します。")
+        existing_ids = {e["id"] for e in existing}
+        existing_held = sum(event_id in existing_ids for event_id, _ in held)
+        print(f"{prefix}新規掲載 {len(held) - existing_held}件・既存更新 {existing_held}件を保留しました。既存データと正常な行は維持します。")
         for event_id, issues in held:
             print(f"{prefix}保留 {event_id}: {' / '.join(issues)}")
 
