@@ -42,6 +42,8 @@ class SafetyTests(unittest.TestCase):
             '2026年12月上旬（詳細日未公表）': '2026-12-01',
             '2026年12月（詳細日未公表）': '2026-12-01',
             '2026年12月5日': '2026-12-05',
+            '提供開始・終了日未公表（公式掲載の飲み比べプラン）': '2026-12-05',
+            '定期開催（月・水・金・土、個別日程未確認）': '2026-12-05',
         }
         for label, expected in labels.items():
             with self.subTest(label=label):
@@ -57,6 +59,13 @@ class SafetyTests(unittest.TestCase):
                 sync.parse_event_date(label, '2026/12/05')
         with self.assertRaises(ValueError):
             sync.parse_event_date('発売日未確認', '')
+
+    def test_csv_download_remains_bounded(self):
+        with patch.object(sync, 'MAX_CSV_BYTES', 8), patch.object(sync.urllib.request, 'urlopen', return_value=io.BytesIO(b'12345678')):
+            self.assertEqual(sync.fetch_csv(), '12345678')
+        with patch.object(sync, 'MAX_CSV_BYTES', 8), patch.object(sync.urllib.request, 'urlopen', return_value=io.BytesIO(b'1234567890')):
+            with self.assertRaises(sync.SyncError):
+                sync.fetch_csv()
 
     def test_migration_preserves_100_ids_and_every_other_field(self):
         before = json.loads(BEFORE.read_text())
@@ -144,6 +153,24 @@ class SafetyTests(unittest.TestCase):
         result = sync.build_events(encode(missing_column + [dict(missing_column[0], ID='WEJ-2026-999')]), self.events, held=held)
         self.assertEqual(result, self.events)
         self.assertEqual([entry[0] for entry in held], ['WEJ-2026-999'])
+
+    def test_appended_internal_note_preserves_previous_record_and_other_updates(self):
+        rows = [dict(r) for r in self.rows]
+        event_id = rows[0]['ID']
+        previous = next(e for e in self.events if e['id'] == event_id)
+        rows[0]['公開用説明'] = previous['publicDescription'] + '\n【確認回】Muse投稿管理 WEJ-2026-999'
+        fresh = dict(rows[1], ID='WEJ-2026-999', 公開用説明='公開できる新しい案内です。')
+        rows.append(fresh)
+        held = []
+        result = sync.build_events(encode(rows), self.events, held=held)
+        self.assertEqual(next(e for e in result if e['id'] == event_id), previous)
+        self.assertIn(fresh['ID'], {e['id'] for e in result})
+        self.assertEqual([x[0] for x in held], [event_id])
+        self.assertEqual(sync.validate_events(result), [])
+        # 料金等の実質的な変更があるときは旧情報を機械的に公開しない。
+        rows[0]['料金'] = '変更後の料金'
+        with self.assertRaises(sync.SyncError):
+            sync.build_events(encode(rows), self.events, held=[])
 
     def test_existing_blank_without_fallback_stops(self):
         rows = [dict(r) for r in self.rows]
