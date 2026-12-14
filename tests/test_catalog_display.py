@@ -44,6 +44,8 @@ vm.runInContext(script+'\nall=records;globalThis.api={catalogKind,catalogTiming,
 const api=ctx.api, by=id=>records.find(e=>e.id.endsWith('-'+id));
 assert.equal(api.catalogKind(by('252')),'bottles');
 assert.equal(api.catalogKind(by('060')),'events');
+for(const category of ['ホテルバー・期間限定フェア','酒販店・期間限定有料試飲企画','ホテルバー・飲み比べ企画','試飲・ポップアップ','個人酒販店・店頭試飲','カルチャー教室・勉強会・試飲','バー・ホテル共同企画／ペアリング・新商品お披露目','試飲・ペアリング','蒸溜所・無料入場・先着予約'])assert.equal(api.catalogKind({category}),'events',category);
+for(const category of ['限定企画・ウイスキーくじ','限定数量ランダム販売','新商品・海外ボトラーズ（単一樽未確認）'])assert.equal(api.catalogKind({category}),'bottles',category);
 assert.equal(api.catalogTiming(by('134'),'2026-12-05').matchesDay('2026-12-04'),false);
 assert.equal(api.catalogTiming(by('144'),'2027-02-01').key,'2027-03');
 assert.equal(api.catalogTiming(by('316'),'2026-12-05','bottles','15:14').active,false);
